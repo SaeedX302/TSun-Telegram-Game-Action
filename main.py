@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+import sys
 import time
 
 from telethon import TelegramClient, events
@@ -87,6 +88,18 @@ def register_handlers(client):
     return set_own_id
 
 
+async def ensure_authorized(client, phone):
+    await client.connect()
+    if await client.is_user_authorized():
+        return
+    if not sys.stdin.isatty():
+        raise SystemExit(
+            "No saved Telegram session. Run this once in a terminal to log in, "
+            "then it can run without interaction."
+        )
+    await client.start(phone=phone)
+
+
 async def main():
     if load_dotenv is not None:
         load_dotenv()
@@ -94,7 +107,7 @@ async def main():
 
     client = TelegramClient("aayco", api_id, api_hash)
     set_own_id = register_handlers(client)
-    await client.start(phone=phone)
+    await ensure_authorized(client, phone)
     me = await client.get_me()
     set_own_id(me.id)
 
