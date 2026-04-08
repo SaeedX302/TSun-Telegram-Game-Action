@@ -51,28 +51,40 @@ async def show_game_action(client, chat_id, duration=ACTION_SECONDS):
 
     _deadlines[chat_id] = time.monotonic() + duration
     try:
-        async with client.action(chat_id, "game"):
-            while True:
-                remaining = _deadlines[chat_id] - time.monotonic()
-                if remaining <= 0:
-                    break
-                await asyncio.sleep(remaining)
+        while True:
+            async with client.action(chat_id, "game"):
+                while True:
+                    remaining = _deadlines[chat_id] - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    await asyncio.sleep(remaining)
+            if _deadlines[chat_id] <= time.monotonic():
+                break
     except Exception as exc:
         print(f"Could not show game status in chat {chat_id}: {exc}")
     finally:
         _deadlines.pop(chat_id, None)
 
 
-def register_handlers(client, own_id=None):
+def register_handlers(client):
+    own_id = None
+    ready = asyncio.Event()
+
     @client.on(events.NewMessage(incoming=True))
     async def handle_action(event):
         if not event.is_private:
             return
+        await ready.wait()
         if event.chat_id == own_id or event.sender_id == own_id:
             return
         await show_game_action(client, event.chat_id)
 
-    return handle_action
+    def set_own_id(value):
+        nonlocal own_id
+        own_id = value
+        ready.set()
+
+    return set_own_id
 
 
 async def main():
@@ -81,9 +93,10 @@ async def main():
     api_id, api_hash, phone = load_config()
 
     client = TelegramClient("aayco", api_id, api_hash)
+    set_own_id = register_handlers(client)
     await client.start(phone=phone)
     me = await client.get_me()
-    register_handlers(client, me.id)
+    set_own_id(me.id)
 
     print("Running... press Ctrl+C to stop")
     await client.run_until_disconnected()
