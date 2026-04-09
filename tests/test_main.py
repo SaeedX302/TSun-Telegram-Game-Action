@@ -31,6 +31,8 @@ class FakeAction:
     async def __aenter__(self):
         self.client.entries += 1
         self.client.order.append(f"enter{self.number}")
+        if self.client.fail_action:
+            raise RuntimeError("boom")
         return self
 
     async def __aexit__(self, *args):
@@ -44,9 +46,12 @@ class FakeAction:
 
 
 class FakeClient:
-    def __init__(self, authorized=True, block_first_exit=False):
+    def __init__(self, authorized=True, block_first_exit=False, fail_action=False, fail_send=False):
         self.authorized = authorized
         self.block_first_exit = block_first_exit
+        self.fail_action = fail_action
+        self.fail_send = fail_send
+        self.sent = []
         self.entries = 0
         self.order = []
         self.exited_at = None
@@ -78,6 +83,11 @@ class FakeClient:
 
     async def start(self, phone=None):
         self.started_with = phone
+
+    async def send_message(self, target, text):
+        if self.fail_send:
+            raise RuntimeError("send failed")
+        self.sent.append((target, text))
 
 
 class FakeEvent:
@@ -117,6 +127,24 @@ class ConfigTests(unittest.TestCase):
 class ActionTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         main._deadlines.clear()
+        main._last_error_notice = 0.0
+
+    async def test_error_goes_to_saved_messages_once_a_minute(self):
+        main._last_error_notice = 0.0
+        client = FakeClient(fail_action=True)
+        await main.show_game_action(client, 7, duration=0.01)
+        await main.show_game_action(client, 7, duration=0.01)
+        self.assertEqual(len(client.sent), 1)
+        self.assertEqual(client.sent[0][0], "me")
+        self.assertIn("boom", client.sent[0][1])
+        self.assertEqual(main._deadlines, {})
+
+    async def test_saved_message_failure_does_not_raise(self):
+        main._last_error_notice = 0.0
+        client = FakeClient(fail_action=True, fail_send=True)
+        await main.show_game_action(client, 7, duration=0.01)
+        self.assertEqual(client.sent, [])
+        self.assertEqual(main._deadlines, {})
 
     async def test_later_message_extends_deadline_without_new_action(self):
         client = FakeClient()

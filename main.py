@@ -12,7 +12,9 @@ except ImportError:
     load_dotenv = None
 
 ACTION_SECONDS = 8
+ERROR_NOTICE_SECONDS = 60
 _deadlines = {}
+_last_error_notice = 0.0
 
 
 def load_config(env=None):
@@ -45,6 +47,23 @@ def load_config(env=None):
     return api_id, api_hash, phone
 
 
+async def report_error(client, chat_id, exc):
+    global _last_error_notice
+    print(f"Could not show game status in chat {chat_id}: {exc}")
+    now = time.monotonic()
+    if now - _last_error_notice < ERROR_NOTICE_SECONDS:
+        return
+    _last_error_notice = now
+    try:
+        await client.send_message(
+            "me",
+            "⚠️ TSun Telegram Game Action\n"
+            f"Could not show game status in chat {chat_id}:\n{exc}",
+        )
+    except Exception as send_exc:
+        print(f"Could not send error to Saved Messages: {send_exc}")
+
+
 async def show_game_action(client, chat_id, duration=ACTION_SECONDS):
     if chat_id in _deadlines:
         _deadlines[chat_id] = max(_deadlines[chat_id], time.monotonic() + duration)
@@ -62,7 +81,8 @@ async def show_game_action(client, chat_id, duration=ACTION_SECONDS):
             if _deadlines[chat_id] <= time.monotonic():
                 break
     except Exception as exc:
-        print(f"Could not show game status in chat {chat_id}: {exc}")
+        _deadlines.pop(chat_id, None)
+        await report_error(client, chat_id, exc)
     finally:
         _deadlines.pop(chat_id, None)
 
