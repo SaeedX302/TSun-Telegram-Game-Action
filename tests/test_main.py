@@ -60,10 +60,12 @@ class FakeClient:
         self.handler = None
         self.incoming = None
         self.started_with = None
+        self.action_entities = []
 
-    def action(self, chat_id, kind):
+    def action(self, entity, kind):
         if kind != "game":
             raise AssertionError(kind)
+        self.action_entities.append(entity)
         return FakeAction(self)
 
     def on(self, event):
@@ -95,6 +97,7 @@ class FakeEvent:
         self.is_private = is_private
         self.chat_id = chat_id
         self.sender_id = sender_id
+        self.input_chat = ("input", chat_id)
 
 
 class ConfigTests(unittest.TestCase):
@@ -179,8 +182,8 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         set_own_id = main.register_handlers(client)
         calls = []
 
-        async def fake_show(cl, chat_id):
-            calls.append(chat_id)
+        async def fake_show(cl, chat_id, entity=None):
+            calls.append((chat_id, entity))
 
         with patch.object(main, "show_game_action", fake_show):
             early = asyncio.create_task(client.handler(FakeEvent(True, 2, 2)))
@@ -193,7 +196,13 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
             await client.handler(FakeEvent(True, 5, 99))
             await client.handler(FakeEvent(True, 3, 3))
         self.assertTrue(client.incoming)
-        self.assertEqual(calls, [2, 3])
+        self.assertEqual(calls, [(2, ("input", 2)), (3, ("input", 3))])
+
+    async def test_action_uses_input_entity_not_bare_chat_id(self):
+        client = FakeClient()
+        entity = ("input", 8862641954)
+        await main.show_game_action(client, 8862641954, entity=entity, duration=0.01)
+        self.assertEqual(client.action_entities, [entity])
 
 
 class StartupTests(unittest.IsolatedAsyncioTestCase):

@@ -64,7 +64,7 @@ async def report_error(client, chat_id, exc):
         print(f"Could not send error to Saved Messages: {send_exc}")
 
 
-async def show_game_action(client, chat_id, duration=ACTION_SECONDS):
+async def show_game_action(client, chat_id, entity=None, duration=ACTION_SECONDS):
     if chat_id in _deadlines:
         _deadlines[chat_id] = max(_deadlines[chat_id], time.monotonic() + duration)
         return
@@ -72,7 +72,7 @@ async def show_game_action(client, chat_id, duration=ACTION_SECONDS):
     _deadlines[chat_id] = time.monotonic() + duration
     try:
         while True:
-            async with client.action(chat_id, "game"):
+            async with client.action(entity if entity is not None else chat_id, "game"):
                 while True:
                     remaining = _deadlines[chat_id] - time.monotonic()
                     if remaining <= 0:
@@ -98,7 +98,7 @@ def register_handlers(client):
         await ready.wait()
         if event.chat_id == own_id or event.sender_id == own_id:
             return
-        await show_game_action(client, event.chat_id)
+        await show_game_action(client, event.chat_id, entity=event.input_chat)
 
     def set_own_id(value):
         nonlocal own_id
