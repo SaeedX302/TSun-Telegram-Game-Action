@@ -98,7 +98,15 @@ def register_handlers(client):
         await ready.wait()
         if event.chat_id == own_id or event.sender_id == own_id:
             return
-        await show_game_action(client, event.chat_id, entity=event.input_chat)
+        entity = event.input_chat
+        if entity is None and event.chat_id not in _deadlines:
+            try:
+                entity = await event.get_input_chat()
+                if entity is None:
+                    entity = await event.get_input_sender()
+            except Exception:
+                entity = None
+        await show_game_action(client, event.chat_id, entity=entity)
 
     def set_own_id(value):
         nonlocal own_id

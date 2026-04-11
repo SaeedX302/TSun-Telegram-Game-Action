@@ -97,7 +97,13 @@ class FakeEvent:
         self.is_private = is_private
         self.chat_id = chat_id
         self.sender_id = sender_id
-        self.input_chat = ("input", chat_id)
+        self.input_chat = None
+
+    async def get_input_chat(self):
+        return ("input", self.chat_id)
+
+    async def get_input_sender(self):
+        return ("sender", self.chat_id)
 
 
 class ConfigTests(unittest.TestCase):
@@ -197,6 +203,25 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
             await client.handler(FakeEvent(True, 3, 3))
         self.assertTrue(client.incoming)
         self.assertEqual(calls, [(2, ("input", 2)), (3, ("input", 3))])
+
+    async def test_handler_falls_back_to_input_sender(self):
+        client = FakeClient()
+        set_own_id = main.register_handlers(client)
+        set_own_id(99)
+        calls = []
+
+        async def fake_show(cl, chat_id, entity=None):
+            calls.append((chat_id, entity))
+
+        event = FakeEvent(True, 8305241389, 8305241389)
+
+        async def no_input_chat():
+            return None
+
+        event.get_input_chat = no_input_chat
+        with patch.object(main, "show_game_action", fake_show):
+            await client.handler(event)
+        self.assertEqual(calls, [(8305241389, ("sender", 8305241389))])
 
     async def test_action_uses_input_entity_not_bare_chat_id(self):
         client = FakeClient()
