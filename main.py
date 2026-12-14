@@ -4,7 +4,7 @@ import re
 import sys
 import time
 
-from telethon import TelegramClient, events
+from telethon import TelegramClient, errors, events
 
 try:
     from dotenv import load_dotenv
@@ -13,7 +13,10 @@ except ImportError:
 
 ACTION_SECONDS = 8
 ERROR_NOTICE_SECONDS = 60
+RESOLUTION_FAILURE_TTL = 300
 _deadlines = {}
+_entity_cache = {}
+_resolution_failures = {}
 _last_error_notice = 0.0
 
 
@@ -98,14 +101,29 @@ def register_handlers(client):
         await ready.wait()
         if event.chat_id == own_id or event.sender_id == own_id:
             return
-        entity = event.input_chat
-        if entity is None and event.chat_id not in _deadlines:
+        entity = event.input_chat or _entity_cache.get(event.chat_id)
+        failed_until = _resolution_failures.get(event.chat_id, 0.0)
+        if (
+            entity is None
+            and event.chat_id not in _deadlines
+            and time.monotonic() >= failed_until
+        ):
             try:
                 entity = await event.get_input_chat()
                 if entity is None:
-                    entity = await event.get_input_sender()
-            except Exception:
+                    entity = await client.get_input_entity(event.chat_id)
+            except (ValueError, errors.RPCError) as exc:
+                print(
+                    f"Could not resolve input entity for chat {event.chat_id}: {exc}"
+                )
                 entity = None
+            if entity is None:
+                _resolution_failures[event.chat_id] = (
+                    time.monotonic() + RESOLUTION_FAILURE_TTL
+                )
+            else:
+                _entity_cache[event.chat_id] = entity
+                _resolution_failures.pop(event.chat_id, None)
         await show_game_action(client, event.chat_id, entity=entity)
 
     def set_own_id(value):
