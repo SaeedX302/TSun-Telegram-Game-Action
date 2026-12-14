@@ -15,7 +15,13 @@ class FakeEvents:
             self.incoming = incoming
 
 
+class FakeErrors:
+    class RPCError(Exception):
+        pass
+
+
 telethon.TelegramClient = object
+telethon.errors = FakeErrors
 telethon.events = FakeEvents
 sys.modules.setdefault("telethon", telethon)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -46,11 +52,20 @@ class FakeAction:
 
 
 class FakeClient:
-    def __init__(self, authorized=True, block_first_exit=False, fail_action=False, fail_send=False):
+    def __init__(
+        self,
+        authorized=True,
+        block_first_exit=False,
+        fail_action=False,
+        fail_send=False,
+        fail_direct_lookup=False,
+    ):
         self.authorized = authorized
         self.block_first_exit = block_first_exit
         self.fail_action = fail_action
         self.fail_send = fail_send
+        self.fail_direct_lookup = fail_direct_lookup
+        self.direct_lookups = 0
         self.sent = []
         self.entries = 0
         self.order = []
@@ -77,6 +92,12 @@ class FakeClient:
 
         return decorator
 
+    async def get_input_entity(self, chat_id):
+        self.direct_lookups += 1
+        if self.fail_direct_lookup:
+            raise ValueError("Could not find the input entity")
+        return ("direct", chat_id)
+
     async def connect(self):
         pass
 
@@ -101,9 +122,6 @@ class FakeEvent:
 
     async def get_input_chat(self):
         return ("input", self.chat_id)
-
-    async def get_input_sender(self):
-        return ("sender", self.chat_id)
 
 
 class ConfigTests(unittest.TestCase):
@@ -136,6 +154,8 @@ class ConfigTests(unittest.TestCase):
 class ActionTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         main._deadlines.clear()
+        main._entity_cache.clear()
+        main._resolution_failures.clear()
         main._last_error_notice = 0.0
 
     async def test_error_goes_to_saved_messages_once_a_minute(self):
@@ -204,7 +224,7 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(client.incoming)
         self.assertEqual(calls, [(2, ("input", 2)), (3, ("input", 3))])
 
-    async def test_handler_falls_back_to_input_sender(self):
+    async def test_handler_direct_lookup_when_dialog_scan_misses(self):
         client = FakeClient()
         set_own_id = main.register_handlers(client)
         set_own_id(99)
@@ -221,7 +241,39 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         event.get_input_chat = no_input_chat
         with patch.object(main, "show_game_action", fake_show):
             await client.handler(event)
-        self.assertEqual(calls, [(8305241389, ("sender", 8305241389))])
+            await client.handler(event)
+        self.assertEqual(
+            calls,
+            [
+                (8305241389, ("direct", 8305241389)),
+                (8305241389, ("direct", 8305241389)),
+            ],
+        )
+        self.assertEqual(client.direct_lookups, 1)
+
+    async def test_resolution_failure_logged_and_not_retried_immediately(self):
+        client = FakeClient(fail_direct_lookup=True)
+        set_own_id = main.register_handlers(client)
+        set_own_id(99)
+        calls = []
+
+        async def fake_show(cl, chat_id, entity=None):
+            calls.append((chat_id, entity))
+
+        event = FakeEvent(True, 8549322085, 8549322085)
+
+        async def no_input_chat():
+            return None
+
+        event.get_input_chat = no_input_chat
+        with patch.object(main, "show_game_action", fake_show):
+            with patch("builtins.print") as printed:
+                await client.handler(event)
+                await client.handler(event)
+        self.assertEqual(calls, [(8549322085, None), (8549322085, None)])
+        self.assertEqual(client.direct_lookups, 1)
+        printed.assert_called_once()
+        self.assertIn("8549322085", printed.call_args[0][0])
 
     async def test_action_uses_input_entity_not_bare_chat_id(self):
         client = FakeClient()
